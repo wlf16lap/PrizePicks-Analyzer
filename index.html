@@ -126,41 +126,19 @@ add(c,"p","Recent RA: "+x.g.join(" • "));
 }
 
 async function refresh(){
-$("status").textContent="Connecting to public board...";
+const password=prompt("Enter your private app password");
+if(!password)return;
+$("status").textContent="Connecting to secure backend...";
 try{
-let r=await fetch(
-"https://api.prizepicks.com/projections?league_id=7&per_page=250",
-{credentials:"omit"}
-);
-if(!r.ok)throw Error("HTTP "+r.status);
-let j=await r.json();
-
-let players=new Map(
-(j.included||[]).filter(x=>x.type==="new_player")
-.map(x=>[x.id,x.attributes.name])
-);
-
-let lines=(j.data||[])
-.filter(x=>/^(rebounds|rebs)\s*\+\s*(assists|asts)$/i.test(x.attributes.stat_type||""))
-.map(x=>{
-let p=players.get(x.relationships?.new_player?.data?.id);
-let l=x.attributes.line_score;
-let t=x.attributes.odds_type||"unknown";
-return p&&l!=null?[p,l,t].join(","):null;
-}).filter(Boolean);
-
-if(!lines.length)throw Error("No RA projections returned");
-
-$("board").value=lines.join("\n");
-sample=false;
-$("status").textContent=lines.length+
-" projections loaded. Coverage may be incomplete.";
+const r=await fetch("https://prizepicks-analyzer.wlf16lap.workers.dev/projections?league=NBA&stat=Rebs%2BAsts&limit=200",{headers:{Authorization:"Bearer "+password}});
+const j=await r.json();
+if(!r.ok)throw Error(j.error||"HTTP "+r.status);
+const lines=(j.data||[]).filter(x=>x.player?.name&&Number.isFinite(x.line)&&/^(rebounds|rebs)\s*\+\s*(assists|asts)$/i.test(x.market?.stat||"")).flatMap(x=>(x.selections||[]).filter(y=>y.available&&y.side==="more").map(y=>[x.player.name,x.line,y.tier||"unknown"].join(",")));
+if(!lines.length)throw Error("No matching RA projections returned");
+$("board").value=lines.join("\n");sample=false;
+$("status").textContent=lines.length+" projections loaded. "+(j.meta?.next_cursor?"More pages available. ":"")+"Historical logs still require manual entry.";
 analyze();
-
-}catch(e){
-$("status").textContent="Live access failed: "+e.message+
-". Paste projections manually.";
-}
+}catch(e){$("status").textContent="Connection failed: "+e.message;}
 }
 
 function example(){
