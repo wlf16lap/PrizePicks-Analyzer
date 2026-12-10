@@ -14,10 +14,13 @@ target.searchParams.sort();
 const key=new Request(u.origin+"/internal-cache"+target.pathname+target.search);
 const cached=await caches.default.match(key);
 if(cached)return new Response(cached.body,{headers:{...cors,"Content-Type":"application/json","Cache-Control":"no-store"}});
-try{const r=await fetch(target,{headers:{Authorization:"Bearer "+env.PRIZEPICKS_API_KEY,Accept:"application/json"},redirect:"error"});
-if(!r.ok)return reply({error:"Provider request failed",providerStatus:r.status},r.status);
+if(!/^pp_[^\s]+$/.test(env.PRIZEPICKS_API_KEY.trim()))return reply({error:"API key format invalid: use only the pp_ key"},503);
+let r;try{r=await fetch(target,{headers:{Authorization:"Bearer "+env.PRIZEPICKS_API_KEY.trim(),Accept:"application/json"},redirect:"manual"});}catch{return reply({error:"Provider network request failed"},502);}
+if(r.status>=300&&r.status<400)return reply({error:"Provider redirected request",providerStatus:r.status},502);
+try{
+if(!r.ok)return reply({error:"Provider HTTP "+r.status,providerStatus:r.status},r.status);
 const data=await r.json();
 ctx.waitUntil(caches.default.put(key,new Response(JSON.stringify(data),{headers:{"Content-Type":"application/json","Cache-Control":"public, max-age=900"}})));
 return reply(data);
-}catch{return reply({error:"Provider connection failed"},502);}
+}catch{return reply({error:"Provider response was not valid JSON"},502);}
 }};
