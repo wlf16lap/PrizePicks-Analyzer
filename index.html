@@ -1,0 +1,179 @@
+ 
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>WLF RA Analyzer</title>
+<style>
+*{box-sizing:border-box}
+body{background:#10111a;color:white;font-family:system-ui;padding:18px;max-width:800px;margin:auto}
+h1{color:#a78bfa}
+section,article{background:#202233;padding:16px;border-radius:15px;margin:12px 0}
+button,input,textarea,select{width:100%;padding:14px;margin:6px 0;border:1px solid #45465a;border-radius:10px;background:#151622;color:white;font-size:16px}
+button{background:#7047eb;font-weight:bold}
+textarea{min-height:110px}
+small,p{color:#b8bac9}
+strong{color:#54e6a0}
+progress{width:100%;accent-color:#54e6a0}
+</style>
+</head>
+<body>
+<small>WLF SPORTS RESEARCH</small>
+<h1>PrizePicks Analyzer</h1>
+<p>NBA Rebounds + Assists</p>
+
+<section>
+<button onclick="refresh()">Refresh Live Projections</button>
+<p id="status">Waiting for data</p>
+
+<label>Projection lines</label>
+<textarea id="board" placeholder="Player,12.5,standard"></textarea>
+
+<label>Historical game logs</label>
+<textarea id="logs" placeholder="Player,2026-12-01,8,6"></textarea>
+
+<select id="filter">
+<option value="all">All projections</option>
+<option value="standard">Standard</option>
+<option value="goblin">Goblin</option>
+<option value="demon">Demon</option>
+</select>
+
+<button onclick="analyze()">Analyze Players</button>
+<button onclick="example()">Test With Sample Data</button>
+</section>
+
+<div id="results"></div>
+
+<p>Historical results do not guarantee future outcomes. Live access is experimental.</p>
+
+<script>
+const $=id=>document.getElementById(id);
+const norm=s=>s.trim().toLowerCase();
+let sample=false;
+
+function rows(s){
+return s.trim().split(/\r?\n/).filter(Boolean)
+.map(x=>x.split(",").map(y=>y.trim()));
+}
+
+function add(parent,tag,value){
+let el=document.createElement(tag);
+el.textContent=value;
+parent.appendChild(el);
+return el;
+}
+
+function analyze(){
+let games=new Map();
+for(let [p,d,r,a] of rows($("logs").value)){
+if(!p||!d||!r||!a)continue;
+if(!/^\d{4}-\d{2}-\d{2}$/.test(d))continue;
+if(![r,a].every(x=>Number.isFinite(+x)&&+x>=0))continue;
+let k=norm(p);
+if(!games.has(k))games.set(k,new Map());
+games.get(k).set(d,+r + +a);
+}
+
+let results=[];
+for(let [p,l,t="unknown"] of rows($("board").value)){
+if(!p||!l||!Number.isFinite(+l))continue;
+if($("filter").value!=="all"&&norm(t)!==$("filter").value)continue;
+
+let g=[...(games.get(norm(p))||new Map())]
+.sort((a,b)=>b[0].localeCompare(a[0]))
+.map(x=>x[1]).slice(0,20);
+
+let avg=g.length?g.reduce((a,b)=>a+b,0)/g.length:null;
+results.push({p,l:+l,t,g,avg});
+}
+
+results.sort((a,b)=>
+(b.avg===null?-Infinity:b.avg-b.l)-
+(a.avg===null?-Infinity:a.avg-a.l));
+
+let out=$("results");
+out.replaceChildren();
+add(out,"h2",results.length+" projections"+(sample?" — fictional example":""));
+
+for(let x of results){
+let c=add(out,"article","");
+add(c,"h3",x.p);
+add(c,"p","More "+x.l+" RA | "+x.t);
+
+if(x.avg===null){
+add(c,"p","No matching game logs.");
+continue;
+}
+
+add(c,"strong","Average: "+x.avg.toFixed(1));
+add(c,"p","Average minus line: "+(x.avg-x.l).toFixed(1));
+
+for(let n of [5,10,20]){
+let g=x.g.slice(0,n);
+let h=g.filter(v=>v>x.l).length;
+let ties=g.filter(v=>v===x.l).length;
+add(c,"p","Last "+g.length+"/"+n+": "+h+"/"+g.length+
+" hits ("+Math.round(h/g.length*100)+"%) | Ties: "+ties);
+let bar=add(c,"progress","");
+bar.max=g.length;
+bar.value=h;
+}
+add(c,"p","Recent RA: "+x.g.join(" • "));
+}
+}
+
+async function refresh(){
+$("status").textContent="Connecting to public board...";
+try{
+let r=await fetch(
+"https://api.prizepicks.com/projections?league_id=7&per_page=250",
+{credentials:"omit"}
+);
+if(!r.ok)throw Error("HTTP "+r.status);
+let j=await r.json();
+
+let players=new Map(
+(j.included||[]).filter(x=>x.type==="new_player")
+.map(x=>[x.id,x.attributes.name])
+);
+
+let lines=(j.data||[])
+.filter(x=>/^(rebounds|rebs)\s*\+\s*(assists|asts)$/i.test(x.attributes.stat_type||""))
+.map(x=>{
+let p=players.get(x.relationships?.new_player?.data?.id);
+let l=x.attributes.line_score;
+let t=x.attributes.odds_type||"unknown";
+return p&&l!=null?[p,l,t].join(","):null;
+}).filter(Boolean);
+
+if(!lines.length)throw Error("No RA projections returned");
+
+$("board").value=lines.join("\n");
+sample=false;
+$("status").textContent=lines.length+
+" projections loaded. Coverage may be incomplete.";
+analyze();
+
+}catch(e){
+$("status").textContent="Live access failed: "+e.message+
+". Paste projections manually.";
+}
+}
+
+function example(){
+sample=true;
+$("board").value="Example Player,10.5,standard";
+$("logs").value=Array.from({length:20},(_,i)=>
+"Example Player,2026-11-"+String(i+1).padStart(2,"0")+
+","+(6+i%4)+","+(4+i%5)).join("\n");
+analyze();
+}
+
+$("board").oninput=()=>sample=false;
+$("logs").oninput=()=>sample=false;
+</script>
+</body>
+</html>
